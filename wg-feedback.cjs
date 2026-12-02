@@ -32,14 +32,30 @@ function normalizeStyle(input, previous = defaults) {
   return result;
 }
 
+const colorParts = {
+  adresbalk: 'introColor', adresbalkje: 'introColor', balkje: 'introColor', balk: 'introColor',
+  huisje: 'houseColor', contactkaart: 'outroColor', eindkaart: 'outroColor', accentlijn: 'accentColor', tekst: 'textColor'
+};
+const part = '(' + Object.keys(colorParts).join('|') + ')';
+const color = '(#[0-9a-f]{6}|' + Object.keys(colorNames).join('|') + ')';
+const exactColor = new RegExp('^(?:maak |zet |kleur )?(?:(?:de|het|een) )?' + part +
+  '(?: (?:die|dat))?(?: moet)?(?: op)? ' + color + '(?: moet)?(?: zijn| worden)?[.!]?$', 'i');
+
 function simpleColorFeedback(text) {
-  const match = text.trim().toLowerCase().match(/^(?:maak |zet )?(?:de |het )?(adresbalk|balkje|balk|huisje|contactkaart|eindkaart|accentlijn|tekst)(?: moet)?(?: op)? (#[0-9a-f]{6}|[a-z]+)(?: zijn| worden)?[.!]?$/);
+  const match = text.trim().toLowerCase().match(exactColor);
   if (!match) return null;
-  const color = match[2].startsWith('#') ? match[2].slice(1) : colorNames[match[2]];
-  if (!color) return null;
-  const part = { adresbalk: 'introColor', balkje: 'introColor', balk: 'introColor', huisje: 'houseColor',
-    contactkaart: 'outroColor', eindkaart: 'outroColor', accentlijn: 'accentColor', tekst: 'textColor' }[match[1]];
-  return { style: { [part]: color }, summary: 'Kleur van ' + match[1] + ' aangepast naar ' + match[2] + '.' };
+  const code = match[2].startsWith('#') ? match[2].slice(1) : colorNames[match[2]];
+  return { style: { [colorParts[match[1]]]: code }, summary: 'Kleur van ' + match[1] + ' aangepast naar ' + match[2] + '.' };
 }
 
-module.exports = { normalizeStyle, simpleColorFeedback, styleSchema };
+function explicitColors(text) {
+  const clauses = text.toLowerCase().split(/[,;.!\n]+|\s+en\s+/);
+  const changes = {};
+  for (const clause of clauses) {
+    const direct = simpleColorFeedback(clause);
+    if (direct) Object.assign(changes, direct.style);
+  }
+  return changes;
+}
+
+module.exports = { normalizeStyle, simpleColorFeedback, explicitColors, styleSchema };

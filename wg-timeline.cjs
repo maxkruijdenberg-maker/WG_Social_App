@@ -13,15 +13,20 @@ function mergeRanges(ranges, end) {
   return merged;
 }
 
-function makeWgTimeline(duration, suggestedEnd, points, style, speech = []) {
+function makeWgTimeline(duration, suggestedEnd, points, style, speech = [], scenes) {
   const lastSpeech = Math.max(0, ...speech.map(range => range.end));
   const end = Number.isFinite(suggestedEnd)
     ? clamp(Math.max(suggestedEnd, lastSpeech), Math.min(duration, Math.max(4, duration * .55)), duration)
     : duration;
   const target = Math.max(3, style.targetSeconds - style.cardSeconds);
-  if (end <= target) return { end, duration: end, expression: 'PTS' };
+  const sceneRanges = Array.isArray(scenes) ? scenes.filter(scene => Number.isFinite(scene?.start) &&
+    Number.isFinite(scene?.end) && scene.end > scene.start).slice(0, 20) : null;
+  const transit = sceneRanges ? mergeRanges(sceneRanges.filter(scene => scene.kind === 'transit'), end) : [];
+  if ((sceneRanges && !transit.length) || (!sceneRanges && end <= target)) {
+    return { end, duration: end, expression: 'PTS' };
+  }
 
-  const protectedRanges = mergeRanges([{ start: 0, end: style.openingSeconds }, ...speech, { start: end - 1.3, end }], end);
+  const protectedRanges = mergeRanges([{ start: 0, end: style.openingSeconds }, ...speech, ...(sceneRanges || []).filter(scene => scene.kind === 'detail'), { start: end - 1.3, end }], end);
   const tempo = Array.isArray(points) ? points.filter(point => Number.isFinite(point?.time) && Number.isFinite(point?.weight))
     .sort((a, b) => a.time - b.time).slice(0, 14) : [];
   const knots = [];
@@ -34,12 +39,26 @@ function makeWgTimeline(duration, suggestedEnd, points, style, speech = []) {
     push(range.end, 1, true);
     const next = protectedRanges[index + 1];
     if (!next) break;
-    const gap = next.start - range.end;
-    const ramp = Math.min(.38, gap / 3);
-    const interior = tempo.filter(point => point.time > range.end + ramp && point.time < next.start - ramp);
-    push(range.end + ramp, interior[0]?.weight ?? 1);
-    for (const point of interior) push(point.time, point.weight);
-    push(next.start - ramp, interior.at(-1)?.weight ?? 1);
+    if (sceneRanges) {
+      for (const scene of transit) {
+        const start = Math.max(range.end, scene.start), stop = Math.min(next.start, scene.end);
+        if (stop - start < .5) continue;
+        const ramp = Math.min(.38, (stop - start) / 3);
+        push(start, 1, true);
+        const interior = tempo.filter(point => point.time > start + ramp && point.time < stop - ramp);
+        push(start + ramp, interior[0]?.weight ?? 1);
+        for (const point of interior) push(point.time, point.weight);
+        push(stop - ramp, interior.at(-1)?.weight ?? 1);
+        push(stop, 1, true);
+      }
+    } else {
+      const gap = next.start - range.end;
+      const ramp = Math.min(.38, gap / 3);
+      const interior = tempo.filter(point => point.time > range.end + ramp && point.time < next.start - ramp);
+      push(range.end + ramp, interior[0]?.weight ?? 1);
+      for (const point of interior) push(point.time, point.weight);
+      push(next.start - ramp, interior.at(-1)?.weight ?? 1);
+    }
   }
   if (knots.every(point => point.locked)) return { end, duration: end, expression: 'PTS' };
 
@@ -48,7 +67,7 @@ function makeWgTimeline(duration, suggestedEnd, points, style, speech = []) {
     return knots.slice(1).reduce((sum, knot, index) => sum +
       (knot.time - knots[index].time) * (pace[index] + pace[index + 1]) / 2, 0);
   }
-  let low = 0, high = 2;
+  let low = 0, high = sceneRanges ? .60 : 2;
   for (let i = 0; i < 28; i++) {
     const middle = (low + high) / 2;
     if (total(paces(middle)) < target) low = middle;

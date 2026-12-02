@@ -121,6 +121,42 @@ async function verify() {
     const outro = await frameColor('25', 'green.mp4');
     assert.ok(outro.every((channel, index) => Math.abs(channel - [40, 115, 72][index]) < 16), outro.join(', '));
     assert.deepEqual(await frameColor('1', 'green.mp4', 200, 400), intro);
+    const newSource = path.join(directory, 'Korte rondleiding.mp4');
+    const short = await runFfmpeg(binary, ['-y', '-v', 'error', '-i', 'fixture.mp4', '-t', '20', '-c', 'copy',
+      'Korte rondleiding.mp4'], directory);
+    assert.equal(short.code, 0, short.stderr);
+    const scenes = [
+      { start: 3, end: 9, kind: 'transit' },
+      { start: 10, end: 14, kind: 'detail' }
+    ];
+    global.fetch = async (url, options) => {
+      if (url.endsWith('/audio/transcriptions')) {
+        return Response.json({ segments: [{ start: 7, end: 8, text: 'Dit is de hal.', no_speech_prob: .05 }] });
+      }
+      const payload = JSON.parse(options.body);
+      assert.match(payload.input[0].content[0].text, /versnel de stille gang en maak het balkje oranje/i);
+      return Response.json({ output: [{ content: [{ type: 'output_text', text: JSON.stringify({
+        segments: [], format: 'source', brightness: 0, saturation: 1, mute: true, summary: 'Gang versneld.',
+        motionEnd: 20, tempo: [], scenes, style: { introColor: '0E273B' }
+      }) }] }] });
+    };
+    const custom = await createMontage(binary, newSource, reference, 'Versnel de stille gang en maak het balkje oranje.', 'test', logo, details);
+    assert.equal(custom.plan.style.introColor, 'F28C28');
+    const customTimeline = makeWgTimeline(20, 20, [], custom.plan.style, custom.plan.speech.ranges, scenes);
+    const lengthOfSecond = async (start, end) => {
+      const rate = await runFfmpeg(binary, ['-hide_banner', '-i', 'fixture.mp4', '-an',
+        '-vf', "select='between(t," + start + ',' + end + ")',setpts=" + customTimeline.expression + ',showinfo', '-f', 'null', '-'], directory);
+      const positions = [...rate.stderr.matchAll(/pts_time:([\d.]+)/g)].map(match => Number(match[1]));
+      assert.equal(positions.length, 26, rate.stderr);
+      return positions.at(-1) - positions[0];
+    };
+    assert.ok(await lengthOfSecond(4, 5) < .75, 'Een stille gang versnelt ook bij een korte bron');
+    assert.ok(Math.abs(await lengthOfSecond(7, 8) - 1) < .045, 'Dezelfde gang vertraagt terug naar normale snelheid tijdens spraak');
+    assert.ok(Math.abs(await lengthOfSecond(11, 12) - 1) < .045, 'Een woningdetail blijft op normale snelheid');
+    await writeFile(path.join(directory, 'custom.mp4'), custom.bytes);
+    const customColor = await frameColor('1', 'custom.mp4', 200, 400);
+    assert.ok(customColor.every((channel, index) => Math.abs(channel - [242, 140, 40][index]) < 16), customColor.join(', '));
+    console.log('Korte woningvideo: stille gang versneld, spraak en woningdetails beschermd, gecombineerde kleurprompt gerenderd.');
     console.log('Rendered 26.6-second silent WG tour with speed ramp and full-screen contact card.');
   } finally {
     await rm(directory, { recursive: true, force: true });
