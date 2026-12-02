@@ -525,7 +525,7 @@ $('generate-montage').onclick = async () => {
   makingMontage = true;
   updateMontageAction();
   const feedback = $('montage-status');
-  feedback.textContent = 'Beelden analyseren en de montage maken…';
+  feedback.textContent = 'Beelden analyseren, montage maken en het einde controleren…';
   try {
     const result = await window.desktop.generateMontage({
       prompt: $('video-prompt').value.trim(),

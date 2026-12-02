@@ -14,13 +14,14 @@ function mergeRanges(ranges, end) {
 }
 
 function makeWgTimeline(duration, suggestedEnd, points, style, speech = [], scenes) {
+  const sceneRanges = Array.isArray(scenes) ? scenes.filter(scene => Number.isFinite(scene?.start) &&
+    Number.isFinite(scene?.end) && scene.end > scene.start).sort((a, b) => a.start - b.start) : null;
   const lastSpeech = Math.max(0, ...speech.map(range => range.end));
+  const lastScene = Math.max(0, ...(sceneRanges || []).map(scene => scene.end));
   const end = Number.isFinite(suggestedEnd)
-    ? clamp(Math.max(suggestedEnd, lastSpeech), Math.min(duration, Math.max(4, duration * .55)), duration)
+    ? clamp(Math.max(suggestedEnd, lastSpeech, lastScene), Math.min(duration, Math.max(4, duration * .55)), duration)
     : duration;
   const target = Math.max(3, style.targetSeconds - style.cardSeconds);
-  const sceneRanges = Array.isArray(scenes) ? scenes.filter(scene => Number.isFinite(scene?.start) &&
-    Number.isFinite(scene?.end) && scene.end > scene.start).slice(0, 20) : null;
   const transit = sceneRanges ? mergeRanges(sceneRanges.filter(scene => scene.kind === 'transit'), end) : [];
   if ((sceneRanges && !transit.length) || (!sceneRanges && end <= target)) {
     return { end, duration: end, expression: 'PTS' };

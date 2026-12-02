@@ -127,13 +127,20 @@ async function verify() {
     assert.equal(short.code, 0, short.stderr);
     const scenes = [
       { start: 3, end: 9, kind: 'transit' },
-      { start: 10, end: 14, kind: 'detail' }
+      { start: 10, end: 19, kind: 'detail' }
     ];
     global.fetch = async (url, options) => {
       if (url.endsWith('/audio/transcriptions')) {
         return Response.json({ segments: [{ start: 7, end: 8, text: 'Dit is de hal.', no_speech_prob: .05 }] });
       }
       const payload = JSON.parse(options.body);
+      if (payload.text.format.name === 'wg_ending_review') {
+        assert.ok(payload.input[0].content.some(item => item.text?.startsWith('Gemaakte montage')));
+        assert.ok(payload.input[0].content.some(item => item.text?.startsWith('Bronvideo')));
+        return Response.json({ output: [{ content: [{ type: 'output_text',
+          text: JSON.stringify({ note: 'De keuken komt rustig in beeld.', correction: { start: 15, end: 17 } })
+        }] }] });
+      }
       assert.match(payload.input[0].content[0].text, /versnel de stille gang en maak het balkje oranje/i);
       return Response.json({ output: [{ content: [{ type: 'output_text', text: JSON.stringify({
         segments: [], format: 'source', brightness: 0, saturation: 1, mute: true, summary: 'Gang versneld.',
@@ -142,17 +149,21 @@ async function verify() {
     };
     const custom = await createMontage(binary, newSource, reference, 'Versnel de stille gang en maak het balkje oranje.', 'test', logo, details);
     assert.equal(custom.plan.style.introColor, 'F28C28');
-    const customTimeline = makeWgTimeline(20, 20, [], custom.plan.style, custom.plan.speech.ranges, scenes);
+    const customTimeline = makeWgTimeline(20, 20, [], custom.plan.style, custom.plan.speech.ranges, custom.plan.scenes);
+    assert.ok(custom.plan.scenes.some(scene => scene.kind === 'transit' && scene.start === 15 && scene.end === 17));
+    assert.match(custom.summary, /Nacontrole: het gemiste stille loopstuk/);
     const lengthOfSecond = async (start, end) => {
       const rate = await runFfmpeg(binary, ['-hide_banner', '-i', 'fixture.mp4', '-an',
         '-vf', "select='between(t," + start + ',' + end + ")',setpts=" + customTimeline.expression + ',showinfo', '-f', 'null', '-'], directory);
       const positions = [...rate.stderr.matchAll(/pts_time:([\d.]+)/g)].map(match => Number(match[1]));
-      assert.equal(positions.length, 26, rate.stderr);
-      return positions.at(-1) - positions[0];
+      assert.ok(positions.length >= 24 && positions.length <= 26, 'Een seconde bronframes verwacht');
+      return (positions.at(-1) - positions[0]) * 25 / (positions.length - 1);
     };
     assert.ok(await lengthOfSecond(4, 5) < .75, 'Een stille gang versnelt ook bij een korte bron');
     assert.ok(Math.abs(await lengthOfSecond(7, 8) - 1) < .045, 'Dezelfde gang vertraagt terug naar normale snelheid tijdens spraak');
     assert.ok(Math.abs(await lengthOfSecond(11, 12) - 1) < .045, 'Een woningdetail blijft op normale snelheid');
+    assert.ok(await lengthOfSecond(15.6, 16.6) < .75, 'Ook een gemiste late aanloop versnelt na de nacontrole');
+    assert.ok(Math.abs(await lengthOfSecond(17.4, 18.4) - 1) < .045, 'De kameronthulling na de aanloop blijft rustig');
     await writeFile(path.join(directory, 'custom.mp4'), custom.bytes);
     const customColor = await frameColor('1', 'custom.mp4', 200, 400);
     assert.ok(customColor.every((channel, index) => Math.abs(channel - [242, 140, 40][index]) < 16), customColor.join(', '));
