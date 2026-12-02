@@ -4,6 +4,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { createMontage, runFfmpeg } = require('../montage.cjs');
 const { requestWithModel } = require('../openai.cjs');
+const { makeWgTimeline } = require('../wg-timeline.cjs');
 
 async function verify() {
   const binary = path.resolve(process.argv[2]);
@@ -34,8 +35,17 @@ async function verify() {
     assert.deepEqual(await requestWithModel('test', { input: 'Schrijf een woningbrochure.' }, { task: 'document' }),
       { text: 'Testbrochure', model: 'GPT‑6.2 Astra', fallback: false });
     const attempts = [];
-    global.fetch = async (_url, options) => {
+    let audioCalls = 0;
+    global.fetch = async (url, options) => {
+      if (url.endsWith('/audio/transcriptions')) {
+        audioCalls++;
+        assert.equal(options.body.get('model'), 'whisper-1');
+        assert.equal(options.body.get('file').type, 'audio/wav');
+        return Response.json({ segments: [{ start: 11, end: 15, text: 'Welkom bij deze woning.', no_speech_prob: .05 }] });
+      }
       const payload = JSON.parse(options.body);
+      assert.match(payload.input[0].content.find(item => item.text?.includes('Beschermde spraakintervallen')).text, /10.65/);
+      assert.ok(payload.input[0].content.some(item => item.text?.includes('Bewegingsprofiel')));
       attempts.push(payload.model);
       const images = payload.input[0].content.filter(item => item.type === 'input_image');
       assert.ok(images.length > 6);
@@ -56,6 +66,16 @@ async function verify() {
     };
     const result = await createMontage(binary, source, reference, 'Maak twee korte fragmenten.', 'test', logo, details);
     assert.deepEqual(attempts, ['gpt-6.2-astra', 'gpt-6.2-sol']);
+    assert.equal(audioCalls, 1);
+    assert.deepEqual(result.plan.speech.ranges, [{ start: 10.65, end: 15.45 }]);
+    assert.match(result.summary, /Herkende spraak speelt op normale snelheid/);
+    const timeline = makeWgTimeline(36, 36, result.plan.tempo, result.plan.style, result.plan.speech.ranges);
+    const timing = await runFfmpeg(binary, ['-hide_banner', '-i', 'fixture.mp4', '-an',
+      '-vf', "select='between(t,12,13)',setpts=" + timeline.expression + ',showinfo', '-f', 'null', '-'], directory);
+    const pts = [...timing.stderr.matchAll(/pts_time:([\d.]+)/g)].map(match => Number(match[1]));
+    assert.equal(pts.length, 26);
+    assert.ok(Math.abs(pts.at(-1) - pts[0] - 1) < .045, 'One second of speech remains one second in the timeline');
+    assert.equal(makeWgTimeline(36, 32, [], result.plan.style, [{start:0,end:36}]).duration, 36);
     assert.match(result.summary, /GPT‑6\.2 Sol \(terugvalmodel\)/);
     assert.equal(result.bytes.subarray(4, 8).toString(), 'ftyp');
     await writeFile(path.join(directory, 'output.mp4'), result.bytes);
